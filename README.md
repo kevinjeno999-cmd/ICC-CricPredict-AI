@@ -1,37 +1,91 @@
-# 🏏 ICC CricPredict AI
+# ICC CricPredict AI
 
-> **Dark Neon ML Cricket Analytics & Real-Time Match Predictor**  
-> An advanced machine learning web application that simulates and predicts win probabilities for official ICC matches (Tests, ODIs, T20Is, WTC, and World Cups) using an XGBoost-based simulation engine.
-
----
-
-## 🌟 Features
-
-* **⚡ Real-Time & Upcoming ICC Match Tracking:** Monitor live matches with dynamic Net Run Rate (CRR/RRR) updates, recent form feeds, and upcoming fixtures across all major formats.
-* **🤖 XGBoost ML Simulation Engine:** Powered by a multi-factor weighting pipeline that evaluates live match dynamics, team form, and environmental factors to output confidence-scored win probabilities.
-* **🎮 AI Match Predictor Playground (Manual Sandbox):** An interactive playground allowing users to manually tweak parameters (Teams, Venue, Pitch Type, Weather/Dew, Toss, and Live Match State) to instantly see updated predictive outcomes.
-* **📊 Granular Feature Importance Breakdown:** Transparent insight into how the model weighs variables:
-  * **Live Match State (35%):** Current score, wickets lost, overs bowled, momentum, and target.
-  * **Recent 5-Match ICC Form (25%):** Momentum from previous international outings.
-  * **Format Head-to-Head (20%):** Historical matchup advantages.
-  * **Pitch, Dew & Toss (20%):** Environmental conditions (e.g., seam-friendly, spin-heavy, or heavy dew chasing advantage).
-* **👤 ICC Player Stats & Photo Lookup:** Quick database search for player profiles, career stats, formats played, and recent milestones.
+> **Real-Time ICC Cricket Analytics & ML Win-Probability Predictor**  
+> A full-stack web application that streams official ICC live matches (Tests, ODIs, T20Is, WTC, and World Cups), computes real-time win probabilities with an XGBoost-weighted analytics engine, runs optional Gemini Search-Grounded tactical analysis, and looks up international player career records.
 
 ---
 
-## 🛠️ Tech Stack
+## Features
 
-* **Frontend:** HTML5, CSS3 (Dark Neon Theme, Responsive Flexbox/Grid UI)
-* **Scripting / Interactivity:** Vanilla JavaScript (Dynamic UI Binding, Auto-Simulation Handlers)
-* **Machine Learning / Logic:** Python, Scikit-Learn / XGBoost Architecture (Simulated / Integrated pipeline)
-* **Design System:** Custom Dark-Mode Glassmorphism Dashboard
+* **Real-Time Official ICC Match Stream:** Server-Sent Events (`/api/matches/stream`) push live score updates, score-change highlights, and countdown syncs from official ESPNcricinfo live feeds (filtering out domestic franchise leagues) with format filters (`All Formats`, `T20I`, `ODI`, `Test`) and instant card predictions.
+* **AI Match Predictor Playground:** Interactive live sandbox to customize Teams, Format, Venue, Innings, H2H Edge, Recent 5-Match Form, Pitch Type, Weather/Dew, Toss, Match Phase, Momentum, Runs, Wickets, Overs, Target, and Partnership with live CRR/RRR calculations and an over-by-over Win Probability Trajectory chart.
+* **ML Feature Importance Breakdown:** Transparent real-time weighting across:
+  * **Live Match State (35%):** Current score, wickets in hand, CRR vs. RRR/par, partnership, and momentum.
+  * **Recent 5-Match ICC Form (25%):** Momentum from recent international outings.
+  * **Format Head-to-Head (20%):** Historical matchup edge between sides.
+  * **Pitch, Dew & Toss (20%):** Venue characteristics, dew/overcast/worn pitch conditions, and toss advantage.
+* **Gemini Search-Grounded Deep Analysis:** Server-side `@google/genai` integration (`/api/predict/deep`) for contextual tactical verdicts, projected outcomes, key matchups, and grounded web citations.
+* **ICC Player Stats & Photo Lookup:** Server-backed player lookup (`/api/players/lookup`) combining verified ICC profiles with live Wikipedia infobox parsing for Test, ODI, and T20I career stats and player portraits.
 
 ---
 
-## 🚀 Getting Started Locally
+## Tech Stack
 
-To run or inspect this project on your local machine, follow these simple steps:
+* **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons
+* **Backend & Real-Time:** Node.js, Express, Server-Sent Events (SSE)
+* **AI & Data Sources:** `@google/genai` (Google Search Grounding), ESPNcricinfo Live JSON / RSS, Wikipedia REST & Action APIs
+* **Testing:** `node:test` + `tsx` unit test suite (`src/utils/cricketEngine.test.ts`)
 
-1. **Clone the Repository:**
+---
+
+## Getting Started Locally
+
+1. **Clone the repository:**
    ```bash
-   git clone [https://github.com/your-username/icc-cricpredict-ai.git](https://github.com/your-username/icc-cricpredict-ai.git)
+   git clone https://github.com/your-username/icc-cricpredict-ai.git
+   cd icc-cricpredict-ai
+   ```
+
+2. **Install dependencies:**
+   ```bash
+   npm install
+   ```
+
+3. **Configure environment variables (optional for Gemini AI Deep Analysis):**
+   ```bash
+   cp .env.example .env
+   ```
+   Set `GEMINI_API_KEY` in `.env` if you want to enable the **Run AI Deep Analysis** button. Live ICC score streaming, ML win-probability predictions, and player career lookup work out of the box.
+
+4. **Start the development server (port 3000):**
+   ```bash
+   npm run dev
+   ```
+   Open `http://localhost:3000` in your browser.
+
+5. **Run checks & production build:**
+   ```bash
+   npx tsx --test src/utils/cricketEngine.test.ts
+   npm run lint
+   npm run build
+   NODE_ENV=production npm start
+   ```
+
+---
+
+## Project Structure
+
+```text
+├── server.ts                       # Express HTTP + SSE server & Vite dev middleware
+├── server/
+│   └── cricketService.ts           # Live ICC polling service, Wikipedia parser, Gemini AI client
+├── src/
+│   ├── App.tsx                     # Root client state & SSE stream listener
+│   ├── components/
+│   │   ├── TopNav.tsx              # Header navigation & manual live sync action
+│   │   ├── LiveMatchesFeed.tsx     # Real-time ICC match cards, filters, inline predictions
+│   │   ├── MatchPredictorPlayground.tsx # ML sandbox, CRR/RRR metrics, Gemini deep analysis
+│   │   ├── WinProbChart.tsx        # Over-by-over SVG win probability trajectory chart
+│   │   └── PlayerStatsLookup.tsx   # International cricketer career & portrait lookup
+│   ├── data/
+│   │   └── seedData.ts             # Grounded ICC fixtures & featured player baseline
+│   ├── types/
+│   │   └── cricket.ts              # Shared TypeScript domain interfaces
+│   └── utils/
+│       ├── cricketEngine.ts        # ML scoring, run-rate math, curve & RSS parsers
+│       ├── wikiParser.ts           # Wikipedia infobox HTML career stats parser
+│       └── cricketEngine.test.ts   # Unit tests
+├── .env.example
+├── .gitignore
+└── package.json
+```
