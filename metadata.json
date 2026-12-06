@@ -1,0 +1,8 @@
+{
+  "name": "ICC CricPredict AI",
+  "description": "Real-time official ICC cricket live score stream, ML win-probability predictor playground, and international player career lookup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
