@@ -6,6 +6,7 @@ import {
   isOfficialICCMatch,
   isRecognizedICCNationSide,
   oversToFloat,
+  parseEspnHeaderScoreboard,
   parseEspnRssItems,
   runMLClassification,
 } from "./cricketEngine";
@@ -156,3 +157,62 @@ test("parseWikipediaInfoboxHtml parses cricket infobox table", () => {
   assert.equal(parsed.stats.TEST.extra1, "224");
   assert.equal(parsed.stats.TEST.rate, "256/38");
 });
+
+test("parseEspnHeaderScoreboard extracts official ICC matches and filters domestic fixtures", () => {
+  const matches = parseEspnHeaderScoreboard({
+    sports: [
+      {
+        leagues: [
+          {
+            name: "ICC Cricket World Cup Qualifier Play-off",
+            events: [
+              {
+                id: "1561105",
+                location: "Mulpani Cricket Ground",
+                status: "post",
+                class: {
+                  internationalClassId: "2",
+                  generalClassCard: "ODI",
+                  eventType: "ODI",
+                },
+                fullStatus: { summary: "Namibia won by 159 runs" },
+                competitors: [
+                  { displayName: "Italy", score: "112 (24.4/47 ov, target 272)" },
+                  { displayName: "Namibia", score: "271/4 (47/47 ov)" },
+                ],
+              },
+            ],
+          },
+          {
+            name: "Sheffield Shield",
+            events: [
+              {
+                id: "9999",
+                location: "Adelaide Oval",
+                status: "post",
+                class: {
+                  internationalClassId: "0",
+                  generalClassCard: "First-class",
+                  eventType: "Test",
+                },
+                fullStatus: { summary: "South Aust won by 139 runs" },
+                competitors: [
+                  { displayName: "South Australia", score: "277" },
+                  { displayName: "Tasmania", score: "221" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].teamA, "Italy");
+  assert.equal(matches[0].teamB, "Namibia");
+  assert.equal(matches[0].format, "ODI");
+  assert.equal(matches[0].status, "RECENT");
+  assert.equal(matches[0].liveState.target, 272);
+});
+

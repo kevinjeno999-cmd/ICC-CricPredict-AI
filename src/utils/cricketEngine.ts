@@ -4,7 +4,7 @@ import type {
   PredictionInput,
   PredictionResult,
   WinProbPoint,
-} from "../types/cricket";
+} from "../types/cricket.ts";
 
 export interface TeamMeta {
   code: string;
@@ -59,6 +59,23 @@ export const COUNTRY_FLAGS: Record<string, string> = {
   canada: "🇨🇦",
   malaysia: "🇲🇾",
   china: "🇨🇳",
+  italy: "🇮🇹",
+  bermuda: "🇧🇲",
+  jersey: "🇯🇪",
+  guernsey: "🇬🇬",
+  denmark: "🇩🇰",
+  bahrain: "🇧🇭",
+  kuwait: "🇰🇼",
+  qatar: "🇶🇦",
+  "saudi arabia": "🇸🇦",
+  tanzania: "🇹🇿",
+  nigeria: "🇳🇬",
+  rwanda: "🇷🇼",
+  botswana: "🇧🇼",
+  malawi: "🇲🇼",
+  vanuatu: "🇻🇺",
+  fiji: "🇫🇯",
+  samoa: "🇼🇸",
 };
 
 export const ICC_NATIONS_WHITELIST = [
@@ -94,6 +111,23 @@ export const ICC_NATIONS_WHITELIST = [
   "kenya",
   "china",
   "japan",
+  "italy",
+  "bermuda",
+  "jersey",
+  "guernsey",
+  "denmark",
+  "bahrain",
+  "kuwait",
+  "qatar",
+  "saudi arabia",
+  "tanzania",
+  "nigeria",
+  "rwanda",
+  "botswana",
+  "malawi",
+  "vanuatu",
+  "fiji",
+  "samoa",
 ];
 
 export function getCountryFlag(countryName: string): string {
@@ -451,10 +485,21 @@ export function parseRssSide(sideText: string) {
   return { team, score, runs, wickets, isBatting: hasStar };
 }
 
+export function decodeBasicEntities(text: string): string {
+  return (text || "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .trim();
+}
+
 export function parseEspnRssItems(items: Array<{ title?: string; description?: string }>): IccMatch[] {
   const parsed: IccMatch[] = [];
   for (let i = 0; i < items.length; i++) {
-    const title = (items[i].title || "").trim();
+    const title = decodeBasicEntities(items[i].title || "");
+    const desc = decodeBasicEntities(items[i].description || "");
     if (!title || !isOfficialICCMatch(title)) continue;
     const parts = title.split(/\s+v(?:s)?\s+/i);
     if (parts.length !== 2) continue;
@@ -487,8 +532,8 @@ export function parseEspnRssItems(items: Array<{ title?: string; description?: s
       scoreB: sideB.score,
       summary: isLive
         ? `LIVE · ${activeSide.team} batting (${activeSide.score})`
-        : items[i].description && items[i].description !== title
-        ? items[i].description!
+        : desc && desc !== title
+        ? desc
         : hasScores
         ? "Completed / Innings Break"
         : "Upcoming ICC Fixture",
@@ -508,3 +553,144 @@ export function parseEspnRssItems(items: Array<{ title?: string; description?: s
   }
   return parsed;
 }
+
+export interface EspnHeaderScoreboardPayload {
+  sports?: Array<{
+    leagues?: Array<{
+      name?: string;
+      events?: Array<{
+        id?: string;
+        name?: string;
+        location?: string;
+        status?: string;
+        class?: {
+          internationalClassId?: string;
+          generalClassCard?: string;
+          name?: string;
+          eventType?: string;
+        };
+        fullStatus?: {
+          summary?: string;
+          longSummary?: string;
+          type?: { state?: string };
+        };
+        competitors?: Array<{
+          name?: string;
+          displayName?: string;
+          score?: string;
+          winner?: boolean;
+        }>;
+      }>;
+    }>;
+  }>;
+}
+
+function mapEspnHeaderFormat(cls?: {
+  internationalClassId?: string;
+  generalClassCard?: string;
+  name?: string;
+  eventType?: string;
+}): MatchFormat | null {
+  const card = (cls?.generalClassCard || "").toUpperCase();
+  const type = (cls?.eventType || "").toUpperCase();
+  const clsName = (cls?.name || "").toLowerCase();
+
+  if (card.includes("TEST") || type === "TEST" || clsName.includes("test")) return "TEST";
+  if (card.includes("ODI") || type === "ODI" || clsName.includes("one-day")) return "ODI";
+  if (card.includes("T20") || type === "T20" || type === "T20I" || clsName.includes("twenty20")) {
+    return "T20I";
+  }
+  return null;
+}
+
+export function parseEspnHeaderScoreboard(payload: EspnHeaderScoreboardPayload): IccMatch[] {
+  const leagues = payload?.sports?.[0]?.leagues || [];
+  const out: IccMatch[] = [];
+  const seenIds = new Set<string>();
+
+  for (const league of leagues) {
+    const seriesName = decodeBasicEntities(league.name || "Official ICC International");
+    for (const ev of league.events || []) {
+      const format = mapEspnHeaderFormat(ev.class);
+      if (!format) continue;
+
+      const cA = ev.competitors?.[0];
+      const cB = ev.competitors?.[1];
+      const teamA = decodeBasicEntities(cA?.displayName || cA?.name || "");
+      const teamB = decodeBasicEntities(cB?.displayName || cB?.name || "");
+      if (!teamA || !teamB) continue;
+
+      const isOfficialIntlClass = Boolean(
+        ev.class?.internationalClassId && ev.class.internationalClassId !== "0"
+      );
+      if (!isOfficialICCMatch(`${seriesName} ${teamA} ${teamB}`)) continue;
+      if (
+        !isOfficialIntlClass &&
+        (!isRecognizedICCNationSide(teamA) || !isRecognizedICCNationSide(teamB))
+      ) {
+        continue;
+      }
+      if (!isRecognizedICCNationSide(teamA) || !isRecognizedICCNationSide(teamB)) {
+        continue;
+      }
+
+      const id = `espn-hdr-${ev.id || `${teamA}-${teamB}`.toLowerCase().replace(/\s+/g, "-")}`;
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+
+      const rawState = (ev.status || ev.fullStatus?.type?.state || "").toLowerCase();
+      const status: "LIVE" | "RECENT" | "UPCOMING" =
+        rawState === "in" ? "LIVE" : rawState === "post" ? "RECENT" : "UPCOMING";
+
+      const scoreA = decodeBasicEntities(cA?.score || "") || (status === "UPCOMING" ? "Scheduled" : "Yet to bat");
+      const scoreB = decodeBasicEntities(cB?.score || "") || (status === "UPCOMING" ? "Scheduled" : "Yet to bat");
+      const summary =
+        decodeBasicEntities(ev.fullStatus?.summary || ev.fullStatus?.longSummary || "") ||
+        (status === "LIVE" ? "Match in progress" : status === "RECENT" ? "Completed" : "Upcoming ICC Fixture");
+
+      const rwA = extractRwFromScoreStr(scoreA);
+      const rwB = extractRwFromScoreStr(scoreB);
+      const targetMatch = `${scoreA} ${scoreB}`.match(/target\s+(\d+)/i);
+      const parsedTarget = targetMatch ? parseInt(targetMatch[1], 10) : 0;
+
+      const batting: "A" | "B" =
+        scoreB.includes("target") || (rwB.runs > 0 && scoreB !== "Yet to bat" && scoreB !== "Scheduled")
+          ? "B"
+          : "A";
+      const activeRW = batting === "B" ? rwB : rwA;
+      const otherRW = batting === "B" ? rwA : rwB;
+
+      out.push({
+        id,
+        format,
+        status,
+        series: seriesName,
+        venue: decodeBasicEntities(ev.location || "") || "ICC International Ground",
+        pitch: "Balanced Sporting Track",
+        weather: "NEUTRAL",
+        tossWinner: "PENDING",
+        tossDecision: "PENDING",
+        teamA,
+        teamB,
+        scoreA,
+        scoreB,
+        summary,
+        liveState: {
+          innings: otherRW.runs > 0 && activeRW.runs > 0 ? "2" : "1",
+          batting,
+          phase: status === "LIVE" ? "LIVE_MIDDLE" : status === "RECENT" ? "DEATH" : "PRE_MATCH",
+          runs: activeRW.runs,
+          wickets: activeRW.wickets,
+          overs: activeRW.overs || (status === "LIVE" ? (format === "TEST" ? 45 : 12) : 0),
+          target: parsedTarget || (otherRW.runs > 0 ? otherRW.runs + 1 : 0),
+          maxOvers: format === "T20I" ? 20 : format === "ODI" ? 50 : 90,
+          partnership: 25,
+          momentum: 0,
+        },
+      });
+    }
+  }
+
+  return out;
+}
+

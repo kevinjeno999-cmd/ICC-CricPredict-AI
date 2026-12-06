@@ -134,6 +134,8 @@ export interface MatchesStreamPayload {
   matches: IccMatch[];
   changedIds: string[];
   source: string;
+  lastError?: string | null;
+  serverless?: boolean;
   syncedAt: string;
   nextSyncInSec: number;
   pollIntervalSec: number;

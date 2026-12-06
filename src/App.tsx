@@ -24,6 +24,7 @@ export default function App() {
   const [countdownSec, setCountdownSec] = useState(15);
   const [streamConnected, setStreamConnected] = useState(false);
   const [sourceLabel, setSourceLabel] = useState("Connecting stream...");
+  const [feedError, setFeedError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
   const [isSyncing, setIsSyncing] = useState(false);
   const [cardPredictions, setCardPredictions] = useState<Record<string, PredictionResult>>({});
@@ -57,6 +58,7 @@ export default function App() {
 
     setMatches(payload.matches);
     setSourceLabel(payload.source);
+    setFeedError(payload.lastError || null);
     setLastSyncedAt(payload.syncedAt);
 
     if (payload.changedIds?.length) {
@@ -79,13 +81,52 @@ export default function App() {
   useEffect(() => {
     let es: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollingTimer: ReturnType<typeof setInterval> | null = null;
     let disposed = false;
+    let pollingCountdown = 15;
+    let isServerlessPolling = false;
+    let sseFailureCount = 0;
+
+    const pollSnapshot = async () => {
+      try {
+        const res = await fetch("/api/matches");
+        if (!res.ok) return false;
+        const data = (await res.json()) as Omit<MatchesStreamPayload, "type">;
+        setStreamConnected(true);
+        applyServerSnapshot({ type: "matches:update", ...data });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const startHttpPolling = () => {
+      if (isServerlessPolling || disposed) return;
+      isServerlessPolling = true;
+      es?.close();
+      es = null;
+      pollingCountdown = 15;
+      setCountdownSec(pollingCountdown);
+
+      pollingTimer = setInterval(() => {
+        if (!autoPollRef.current) return;
+        pollingCountdown -= 1;
+        if (pollingCountdown <= 0) {
+          pollingCountdown = 15;
+          setCountdownSec(15);
+          void pollSnapshot();
+        } else {
+          setCountdownSec(pollingCountdown);
+        }
+      }, 1000);
+    };
 
     const connect = () => {
-      if (disposed) return;
+      if (disposed || isServerlessPolling) return;
       es = new EventSource("/api/matches/stream");
 
       es.onopen = () => {
+        sseFailureCount = 0;
         setStreamConnected(true);
       };
 
@@ -94,26 +135,37 @@ export default function App() {
           const payload = JSON.parse(event.data) as MatchesStreamPayload;
           setStreamConnected(true);
           applyServerSnapshot(payload);
+          if (payload.serverless) {
+            startHttpPolling();
+          }
         } catch {
           // Ignore malformed keepalive frames
         }
       };
 
       es.onerror = () => {
-        setStreamConnected(false);
         es?.close();
+        sseFailureCount += 1;
+        if (sseFailureCount >= 2) {
+          startHttpPolling();
+          return;
+        }
+        setStreamConnected(false);
         if (!disposed) {
-          reconnectTimer = setTimeout(connect, 3000);
+          reconnectTimer = setTimeout(connect, 2500);
         }
       };
     };
 
     connect();
+    // Initial HTTP snapshot fetch ensures immediate hydration even if SSE proxy buffers
+    void pollSnapshot();
 
     return () => {
       disposed = true;
       es?.close();
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pollingTimer) clearInterval(pollingTimer);
     };
   }, [applyServerSnapshot]);
 
@@ -127,9 +179,14 @@ export default function App() {
       }
       setMatches(data.matches);
       setSourceLabel(data.source);
+      setFeedError(data.lastError || null);
       setLastSyncedAt(data.syncedAt);
       setCountdownSec(data.nextSyncInSec);
-      showToast(`Synced ${data.matches.length} official ICC fixtures`);
+      showToast(
+        data.lastError
+          ? data.lastError
+          : `Synced ${data.matches.length} official ICC fixtures (${data.source})`
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Unable to sync live feed");
     } finally {
@@ -189,6 +246,7 @@ export default function App() {
           countdownSec={countdownSec}
           streamConnected={streamConnected}
           sourceLabel={sourceLabel}
+          feedError={feedError}
           lastSyncedAt={lastSyncedAt}
           cardPredictions={cardPredictions}
           onPredictCard={handlePredictCard}

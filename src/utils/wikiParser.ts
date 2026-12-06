@@ -1,5 +1,5 @@
-import type { MatchFormat, PlayerFormatStats } from "../types/cricket";
-import { getCountryFlag, normalizeCountryName, normalizeRole } from "./cricketEngine";
+import type { MatchFormat, PlayerFormatStats } from "../types/cricket.ts";
+import { getCountryFlag, normalizeCountryName, normalizeRole } from "./cricketEngine.ts";
 
 function decodeHtmlEntities(input: string): string {
   return input

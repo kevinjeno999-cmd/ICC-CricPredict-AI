@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import { INITIAL_ICC_MATCHES, PLAYER_DB } from "../src/data/seedData";
+import { INITIAL_ICC_MATCHES, PLAYER_DB } from "../src/data/seedData.ts";
 import type {
   AiDeepAnalysis,
   GroundingSource,
@@ -8,14 +8,16 @@ import type {
   MatchStatus,
   PlayerProfile,
   PredictionInput,
-} from "../src/types/cricket";
+} from "../src/types/cricket.ts";
 import {
   extractRwFromScoreStr,
   isOfficialICCMatch,
   isRecognizedICCNationSide,
+  parseEspnHeaderScoreboard,
   parseEspnRssItems,
-} from "../src/utils/cricketEngine";
-import { parseWikipediaInfoboxHtml } from "../src/utils/wikiParser";
+  type EspnHeaderScoreboardPayload,
+} from "../src/utils/cricketEngine.ts";
+import { parseWikipediaInfoboxHtml } from "../src/utils/wikiParser.ts";
 
 const POLL_INTERVAL_SEC = 15;
 
@@ -32,44 +34,81 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 6000): Promise<T | null> {
+const BROWSER_HEADERS = {
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  "Accept-Language": "en-US,en;q=0.9",
+};
+
+interface FetchResult<T> {
+  data: T | null;
+  error: string | null;
+}
+
+async function fetchJsonDetailed<T>(
+  url: string,
+  timeoutMs = 7000,
+  extraHeaders: Record<string, string> = {}
+): Promise<FetchResult<T>> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; ICC-CricPredict-AI/1.0)",
-        Accept: "application/json, text/xml, application/xml, */*",
+        ...BROWSER_HEADERS,
+        Accept: "application/json, */*",
+        ...extraHeaders,
       },
     });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
+    if (!res.ok) {
+      return { data: null, error: `HTTP ${res.status} (${res.statusText || "error"})` };
+    }
+    return { data: (await res.json()) as T, error: null };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Network error";
+    return { data: null, error: msg };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function fetchTextWithTimeout(url: string, timeoutMs = 6000): Promise<string | null> {
+async function fetchTextDetailed(
+  url: string,
+  timeoutMs = 7000,
+  extraHeaders: Record<string, string> = {}
+): Promise<FetchResult<string>> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; ICC-CricPredict-AI/1.0)",
+        ...BROWSER_HEADERS,
         Accept: "text/xml, application/xml, text/plain, */*",
+        ...extraHeaders,
       },
     });
-    if (!res.ok) return null;
-    return await res.text();
-  } catch {
-    return null;
+    if (!res.ok) {
+      return { data: null, error: `HTTP ${res.status} (${res.statusText || "error"})` };
+    }
+    return { data: await res.text(), error: null };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Network error";
+    return { data: null, error: msg };
   } finally {
     clearTimeout(timer);
   }
+}
+
+const WIKI_HEADERS = {
+  "User-Agent": "ICC-CricPredict-AI/1.0 (https://icc-cricpredictor-ai.vercel.app)",
+  Accept: "application/json",
+};
+
+async function fetchWikiJson<T>(url: string, timeoutMs = 6000): Promise<T | null> {
+  const res = await fetchJsonDetailed<T>(url, timeoutMs, WIKI_HEADERS);
+  return res.data;
 }
 
 interface EspnConsumerMatch {
@@ -88,14 +127,29 @@ interface EspnConsumerMatch {
   }>;
 }
 
-async function fetchEspnConsumerLiveJson(): Promise<IccMatch[] | null> {
+async function fetchEspnHeaderMatches(): Promise<{ matches: IccMatch[] | null; error: string | null }> {
+  const url = "https://site.web.api.espn.com/apis/v2/scoreboard/header?sport=cricket";
+  const res = await fetchJsonDetailed<EspnHeaderScoreboardPayload>(url, 7000);
+  if (!res.data) {
+    return { matches: null, error: res.error ? `ESPN Scoreboard: ${res.error}` : null };
+  }
+  const parsed = parseEspnHeaderScoreboard(res.data);
+  return { matches: parsed.length ? parsed : null, error: null };
+}
+
+async function fetchEspnConsumerLiveJson(): Promise<{ matches: IccMatch[] | null; error: string | null }> {
   const url =
     "https://hs-consumer-api.espncricinfo.com/v1/pages/matches/current?lang=en&latest=true";
-  const data = await fetchJsonWithTimeout<{ matches?: EspnConsumerMatch[] }>(url, 5500);
-  if (!data?.matches?.length) return null;
+  const res = await fetchJsonDetailed<{ matches?: EspnConsumerMatch[] }>(url, 5500, {
+    Referer: "https://www.espncricinfo.com/",
+    Origin: "https://www.espncricinfo.com",
+  });
+  if (!res.data?.matches?.length) {
+    return { matches: null, error: res.error ? `ESPNcricinfo API: ${res.error}` : null };
+  }
 
   const out: IccMatch[] = [];
-  for (const m of data.matches) {
+  for (const m of res.data.matches) {
     const fmt = (m.format || "").toUpperCase();
     if (fmt !== "TEST" && fmt !== "ODI" && fmt !== "T20I") continue;
     const tA = m.teams?.[0];
@@ -148,7 +202,7 @@ async function fetchEspnConsumerLiveJson(): Promise<IccMatch[] | null> {
       },
     });
   }
-  return out.length ? out : null;
+  return { matches: out.length ? out : null, error: null };
 }
 
 function parseXmlItems(xml: string): Array<{ title: string; description: string }> {
@@ -169,11 +223,13 @@ function parseXmlItems(xml: string): Array<{ title: string; description: string 
   return items;
 }
 
-async function fetchLiveEspnRssMatches(): Promise<IccMatch[] | null> {
-  const xmlText = await fetchTextWithTimeout("https://static.cricinfo.com/rss/livescores.xml", 5500);
-  if (!xmlText) return null;
-  const parsed = parseEspnRssItems(parseXmlItems(xmlText));
-  return parsed.length ? parsed : null;
+async function fetchLiveEspnRssMatches(): Promise<{ matches: IccMatch[] | null; error: string | null }> {
+  const res = await fetchTextDetailed("https://static.cricinfo.com/rss/livescores.xml", 6500);
+  if (!res.data) {
+    return { matches: null, error: res.error ? `ESPNcricinfo RSS: ${res.error}` : null };
+  }
+  const parsed = parseEspnRssItems(parseXmlItems(res.data));
+  return { matches: parsed.length ? parsed : null, error: null };
 }
 
 async function fetchLiveMatchesViaGemini(): Promise<IccMatch[] | null> {
@@ -201,17 +257,121 @@ async function fetchLiveMatchesViaGemini(): Promise<IccMatch[] | null> {
   }
 }
 
+function mergeMatchesWithExtras(liveMatches: IccMatch[]): IccMatch[] {
+  const pairs = new Set(
+    liveMatches.map((m) => `${m.teamA.toLowerCase()}|${m.teamB.toLowerCase()}`)
+  );
+  const extras = INITIAL_ICC_MATCHES.filter((m) => {
+    const pair = `${m.teamA.toLowerCase()}|${m.teamB.toLowerCase()}`;
+    const revPair = `${m.teamB.toLowerCase()}|${m.teamA.toLowerCase()}`;
+    return (
+      (m.status === "UPCOMING" || m.status === "LIVE") &&
+      !pairs.has(pair) &&
+      !pairs.has(revPair)
+    );
+  });
+  return [...liveMatches, ...extras].slice(0, 6);
+}
+
+export interface StatelessFeedSnapshot {
+  matches: IccMatch[];
+  changedIds: string[];
+  source: string;
+  lastError: string | null;
+  syncedAt: string;
+  nextSyncInSec: number;
+  pollIntervalSec: number;
+}
+
+let cachedSnapshot: { data: StatelessFeedSnapshot; expiresAt: number } | null = null;
+let lastStatelessGeminiAt = 0;
+
+export async function fetchLiveCricketSnapshot(
+  options: { forceRefresh?: boolean; allowGeminiFallback?: boolean } = {}
+): Promise<StatelessFeedSnapshot> {
+  const { forceRefresh = false, allowGeminiFallback = true } = options;
+  const now = Date.now();
+  if (!forceRefresh && cachedSnapshot && cachedSnapshot.expiresAt > now) {
+    return cachedSnapshot.data;
+  }
+
+  let nextMatches: IccMatch[] | null = null;
+  let nextSource = "ICC Grounded Baseline";
+  const errors: string[] = [];
+
+  // 1. Primary: ESPN Public Scoreboard Header API (reliable from cloud/deployed servers)
+  const headerRes = await fetchEspnHeaderMatches();
+  if (headerRes.matches?.length) {
+    nextMatches = mergeMatchesWithExtras(headerRes.matches);
+    nextSource = "Live · ESPN Cricket API";
+  } else if (headerRes.error) {
+    errors.push(headerRes.error);
+  }
+
+  // 2. Fallback: ESPNcricinfo Live Scores RSS
+  if (!nextMatches) {
+    const rssRes = await fetchLiveEspnRssMatches();
+    if (rssRes.matches?.length) {
+      nextMatches = mergeMatchesWithExtras(rssRes.matches);
+      nextSource = "Live · ESPNcricinfo RSS";
+    } else if (rssRes.error) {
+      errors.push(rssRes.error);
+    }
+  }
+
+  // 3. Fallback: ESPNcricinfo Consumer JSON (may return 403 on datacenter IPs)
+  if (!nextMatches) {
+    const consumerRes = await fetchEspnConsumerLiveJson();
+    if (consumerRes.matches?.length) {
+      nextMatches = consumerRes.matches;
+      nextSource = "Live · ESPNcricinfo Feed";
+    } else if (consumerRes.error) {
+      errors.push(consumerRes.error);
+    }
+  }
+
+  // 4. Fallback: Gemini Search Grounding (rate-limited to avoid quota burn)
+  if (!nextMatches && allowGeminiFallback && now - lastStatelessGeminiAt > 180_000) {
+    lastStatelessGeminiAt = now;
+    const geminiMatches = await fetchLiveMatchesViaGemini();
+    if (geminiMatches?.length) {
+      nextMatches = geminiMatches;
+      nextSource = "Live · Gemini Search Grounding";
+    }
+  }
+
+  const snapshot: StatelessFeedSnapshot = {
+    matches: nextMatches || [...INITIAL_ICC_MATCHES],
+    changedIds: [],
+    source: nextSource,
+    lastError: nextMatches
+      ? null
+      : errors.length
+      ? `ESPN live feeds unreachable (${errors[0]}). Showing grounded ICC fixtures.`
+      : null,
+    syncedAt: new Date().toISOString(),
+    nextSyncInSec: POLL_INTERVAL_SEC,
+    pollIntervalSec: POLL_INTERVAL_SEC,
+  };
+
+  cachedSnapshot = {
+    data: snapshot,
+    expiresAt: Date.now() + 8000,
+  };
+  return snapshot;
+}
+
 export class LiveCricketFeedService {
   private matches: IccMatch[] = [...INITIAL_ICC_MATCHES];
   private prevScoreSignatures: Record<string, string> = {};
   private lastChangedIds: string[] = [];
   private source = "ICC Grounded Live Baseline";
+  private lastError: string | null = null;
   private syncedAt = new Date().toISOString();
   private countdown = POLL_INTERVAL_SEC;
   private isSyncing = false;
   private listeners = new Set<(event: string, payload: unknown) => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
-  private lastGeminiAttemptAt = 0;
 
   constructor() {
     for (const m of this.matches) {
@@ -264,6 +424,7 @@ export class LiveCricketFeedService {
       matches: this.matches,
       changedIds: this.lastChangedIds,
       source: this.source,
+      lastError: this.lastError,
       syncedAt: this.syncedAt,
       nextSyncInSec: this.countdown,
       pollIntervalSec: POLL_INTERVAL_SEC,
@@ -276,68 +437,31 @@ export class LiveCricketFeedService {
     this.countdown = POLL_INTERVAL_SEC;
 
     try {
-      let nextMatches: IccMatch[] | null = null;
-      let nextSource = this.source;
+      const fresh = await fetchLiveCricketSnapshot({
+        forceRefresh: true,
+        allowGeminiFallback,
+      });
 
-      const espnJson = await fetchEspnConsumerLiveJson();
-      if (espnJson?.length) {
-        nextMatches = espnJson;
-        nextSource = "Live · ESPNcricinfo Feed";
-      }
-
-      if (!nextMatches) {
-        const rssMatches = await fetchLiveEspnRssMatches();
-        if (rssMatches?.length) {
-          const rssPairs = new Set(
-            rssMatches.map((m) => `${m.teamA.toLowerCase()}|${m.teamB.toLowerCase()}`)
-          );
-          const extras = INITIAL_ICC_MATCHES.filter((m) => {
-            const pair = `${m.teamA.toLowerCase()}|${m.teamB.toLowerCase()}`;
-            const revPair = `${m.teamB.toLowerCase()}|${m.teamA.toLowerCase()}`;
-            return (
-              (m.status === "UPCOMING" || m.status === "RECENT") &&
-              !rssPairs.has(pair) &&
-              !rssPairs.has(revPair)
-            );
-          });
-          nextMatches = [...rssMatches, ...extras].slice(0, 6);
-          nextSource = "Live · ESPNcricinfo RSS";
-        }
-      }
-
-      // Use Gemini Search Grounding sparingly (at most once per 3 minutes or on explicit user sync)
-      const now = Date.now();
-      if (
-        !nextMatches &&
-        allowGeminiFallback &&
-        now - this.lastGeminiAttemptAt > 180_000
-      ) {
-        this.lastGeminiAttemptAt = now;
-        const geminiMatches = await fetchLiveMatchesViaGemini();
-        if (geminiMatches?.length) {
-          nextMatches = geminiMatches;
-          nextSource = "Live · Gemini Search Grounding";
-        }
-      }
-
-      if (nextMatches) {
+      if (!fresh.lastError) {
         const changed: string[] = [];
-        for (const m of nextMatches) {
+        for (const m of fresh.matches) {
           const sig = `${m.scoreA}|${m.scoreB}|${m.summary}`;
           if (this.prevScoreSignatures[m.id] && this.prevScoreSignatures[m.id] !== sig) {
             changed.push(m.id);
           }
           this.prevScoreSignatures[m.id] = sig;
         }
-        this.matches = nextMatches;
+        this.matches = fresh.matches;
         this.lastChangedIds = changed;
-        this.source = nextSource;
+        this.source = fresh.source;
+        this.lastError = null;
       } else {
         this.lastChangedIds = [];
-        this.source = "ICC Grounded Baseline";
+        this.source = fresh.source;
+        this.lastError = fresh.lastError;
       }
 
-      this.syncedAt = new Date().toISOString();
+      this.syncedAt = fresh.syncedAt;
       const snap = this.getSnapshot();
       this.broadcast("matches:update", snap);
       return snap;
@@ -358,7 +482,7 @@ interface WikiSummaryResponse {
 
 async function resolveCricketerWikiPage(playerName: string, wikiTitleHint?: string) {
   const trySummary = async (title: string) => {
-    const data = await fetchJsonWithTimeout<WikiSummaryResponse>(
+    const data = await fetchWikiJson<WikiSummaryResponse>(
       `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`,
       5000
     );
@@ -378,12 +502,18 @@ async function resolveCricketerWikiPage(playerName: string, wikiTitleHint?: stri
     if (direct) return direct;
   }
 
-  const searchData = await fetchJsonWithTimeout<{
+  const guessSlug = playerName.trim().replace(/\s+/g, "_");
+  if (guessSlug) {
+    const directGuess = await trySummary(guessSlug);
+    if (directGuess) return directGuess;
+  }
+
+  const searchData = await fetchWikiJson<{
     query?: { search?: Array<{ title: string }> };
   }>(
     `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
       `${playerName} cricketer`
-    )}&srlimit=5&format=json&origin=*`,
+    )}&srlimit=5&format=json`,
     5000
   );
 
@@ -429,10 +559,10 @@ export async function lookupPlayerProfile(rawQuery: string): Promise<PlayerProfi
   const wikiPage = await resolveCricketerWikiPage(q);
   let wikiStats = null;
   if (wikiPage) {
-    const parseJson = await fetchJsonWithTimeout<{ parse?: { text?: { "*"?: string } } }>(
+    const parseJson = await fetchWikiJson<{ parse?: { text?: { "*"?: string } } }>(
       `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(
         wikiPage.wikiSlug
-      )}&prop=text&section=0&format=json&origin=*`,
+      )}&prop=text&section=0&format=json`,
       6000
     );
     const html = parseJson?.parse?.text?.["*"];

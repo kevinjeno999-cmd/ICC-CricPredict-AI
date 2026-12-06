@@ -1,4 +1,4 @@
-import type { IccMatch, PlayerProfile } from "../types/cricket";
+import type { IccMatch, PlayerProfile } from "../types/cricket.ts";
 
 export const INITIAL_ICC_MATCHES: IccMatch[] = [
   {

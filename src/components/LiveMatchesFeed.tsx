@@ -12,6 +12,7 @@ interface LiveMatchesFeedProps {
   countdownSec: number;
   streamConnected: boolean;
   sourceLabel: string;
+  feedError?: string | null;
   lastSyncedAt: string;
   cardPredictions: Record<string, PredictionResult>;
   onPredictCard: (match: IccMatch) => void;
@@ -35,6 +36,7 @@ export function LiveMatchesFeed({
   countdownSec,
   streamConnected,
   sourceLabel,
+  feedError,
   lastSyncedAt,
   cardPredictions,
   onPredictCard,
@@ -127,6 +129,15 @@ export function LiveMatchesFeed({
         </div>
       </div>
 
+      {feedError && (
+        <div
+          role="status"
+          className="mb-3 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200"
+        >
+          {feedError}
+        </div>
+      )}
+
       {filteredMatches.length === 0 ? (
         <div className="flex flex-col items-start justify-between gap-3 rounded-xl border border-white/10 bg-[#0b0d14] p-6 sm:flex-row sm:items-center">
           <div>
@@ -151,7 +162,7 @@ export function LiveMatchesFeed({
           className={
             filteredMatches.length <= 3
               ? "grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"
-              : "matches-scroll grid grid-flow-col auto-cols-[minmax(310px,350px)] gap-4 overflow-x-auto pb-3 snap-x snap-mandatory"
+              : "matches-scroll grid grid-flow-col auto-cols-[minmax(310px,350px)] gap-4 overflow-x-auto pb-3"
           }
         >
           {filteredMatches.map((m) => {
@@ -164,7 +175,7 @@ export function LiveMatchesFeed({
               <article
                 key={m.id}
                 data-testid={`match-card-${m.id}`}
-                className={`snap-start flex flex-col justify-between gap-3 rounded-xl border bg-[#0b0d14] p-4 transition-colors duration-200 ${
+                className={`flex flex-col justify-between gap-3 rounded-xl border bg-[#0b0d14] p-4 transition-colors duration-200 ${
                   isChanged
                     ? "border-emerald-400 ring-1 ring-emerald-400/40"
                     : "border-white/10 hover:border-cyan-400/45"

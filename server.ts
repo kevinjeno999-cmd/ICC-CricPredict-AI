@@ -2,21 +2,20 @@ import "dotenv/config";
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
-import { createServer as createViteServer } from "vite";
 import {
   GeminiRequestError,
   generateAiDeepAnalysis,
   LiveCricketFeedService,
   lookupPlayerProfile,
-} from "./server/cricketService";
-import type { PredictionInput } from "./src/types/cricket";
+} from "./server/cricketService.ts";
+import type { PredictionInput } from "./src/types/cricket.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   app.use(express.json());
 
@@ -24,7 +23,13 @@ async function startServer() {
   feedService.start();
 
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, timestamp: new Date().toISOString() });
+    const snap = feedService.getSnapshot();
+    res.json({
+      ok: true,
+      source: snap.source,
+      lastError: snap.lastError,
+      timestamp: new Date().toISOString(),
+    });
   });
 
   app.get("/api/matches", (_req, res) => {
@@ -45,6 +50,7 @@ async function startServer() {
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
     res.flushHeaders?.();
 
     const sendEvent = (type: string, payload: Record<string, unknown>) => {
@@ -110,6 +116,7 @@ async function startServer() {
       res.sendFile(path.join(distPath, "index.html"));
     });
   } else {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
